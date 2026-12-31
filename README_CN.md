@@ -61,7 +61,7 @@
 ### 1. CLI 用法（零依赖纯 Bash）
 
 ```bash
-git clone https://github.com/<your-username>/state-keel.git
+git clone https://github.com/Micah-Zheng/state-keel.git
 export PATH="$PWD/state-keel/bin:$PATH"
 
 # 初始化新项目或老项目总控骨架（支持 --lang zh 或 en；--git 自动建纯文档本地仓并忽略嵌套子仓）

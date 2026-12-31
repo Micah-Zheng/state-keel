@@ -61,7 +61,7 @@ When you switch tools next month, your live topology, rejected approaches, desig
 ### 1. CLI Usage (Zero Dependencies — Pure Bash)
 
 ```bash
-git clone https://github.com/<your-username>/state-keel.git
+git clone https://github.com/Micah-Zheng/state-keel.git
 export PATH="$PWD/state-keel/bin:$PATH"
 
 # Initialize a new or existing multi-repo project hub (English or Chinese)
