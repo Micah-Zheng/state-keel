@@ -1,5 +1,7 @@
 # state-keel
 
+[![CI](https://github.com/Micah-Zheng/state-keel/actions/workflows/ci.yml/badge.svg)](https://github.com/Micah-Zheng/state-keel/actions/workflows/ci.yml)
+
 **A zero-dependency Markdown state layer and Agent Skill for long-running, multi-repo AI engineering projects.**
 
 [English](README.md) | [中文文档](README_CN.md)
@@ -68,8 +70,32 @@ export PATH="$PWD/state-keel/bin:$PATH"
 state-keel init --lang en --git ~/my-ops-hub "My Ops Hub"
 state-keel init --lang zh --git ~/my-ops-hub "我的项目总控"
 
-# Run deterministic hygiene checks (line caps, wrappers, secret scan, active tasks, worktrees)
+# Run deterministic hygiene checks (line caps, wrappers, secret scan, STATE.md links, active tasks, worktrees)
 state-keel check ~/my-ops-hub
+```
+
+Example output of `state-keel check`:
+
+```text
+Checking state-keel hub: /path/to/examples/multi-repo-ops
+------------------------------------------------------------
+[PASS] Found AGENTS.md
+[PASS] Found CLAUDE.md
+[PASS] Found GEMINI.md
+[PASS] Found STATE.md
+[PASS] Found DECISIONS.md
+[PASS] Found directory docs/
+[PASS] Found directory tasks/active/
+[PASS] CLAUDE.md is a valid thin wrapper (4 lines)
+[PASS] GEMINI.md is a valid thin wrapper (5 lines)
+[PASS] AGENTS.md within L1 cap (27/150 lines)
+[PASS] STATE.md within L1 cap (17/150 lines)
+[PASS] Secret hygiene scan clean (0 high-confidence secret patterns)
+[PASS] STATE.md relative links valid (2 link(s) checked)
+[PASS] tasks/active/ count healthy (1 active item(s))
+[PASS] Nested repo worktree hygiene clean (0 extra worktree(s))
+------------------------------------------------------------
+Summary: 0 failure(s), 0 warning(s)
 ```
 
 ### 2. Agent Skill Usage (Claude Code / Antigravity / Codex / OpenCode)
@@ -77,7 +103,12 @@ state-keel check ~/my-ops-hub
 Install the bundled standard skill (`skills/state-keel/SKILL.md`):
 
 ```bash
+# Install for all supported clients (claude, gemini, codex, opencode)
 state-keel install-skill --target all
+
+# Or target a single client / custom skills directory
+state-keel install-skill --target opencode
+state-keel install-skill --dir ~/.agents/skills
 ```
 
 Then talk to any AI client naturally:

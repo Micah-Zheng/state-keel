@@ -1,5 +1,7 @@
 # state-keel
 
+[![CI](https://github.com/Micah-Zheng/state-keel/actions/workflows/ci.yml/badge.svg)](https://github.com/Micah-Zheng/state-keel/actions/workflows/ci.yml)
+
 **面向多仓库、运维与长周期复合型工程的零依赖 Markdown 状态层与通用 Agent Skill。**
 
 [English](README.md) | [中文文档](README_CN.md)
@@ -67,8 +69,32 @@ export PATH="$PWD/state-keel/bin:$PATH"
 # 初始化新项目或老项目总控骨架（支持 --lang zh 或 en；--git 自动建纯文档本地仓并忽略嵌套子仓）
 state-keel init --lang zh --git ~/my-ops-hub "我的运维与交付总控"
 
-# 运行确定性体检（检查骨架、薄壳纪律、<=150 行上限、明文密钥扫描、活跃任务数、残留 worktree）
+# 运行确定性体检（检查骨架、薄壳纪律、<=150 行上限、明文密钥扫描、STATE.md 断链、活跃任务数、残留 worktree）
 state-keel check ~/my-ops-hub
+```
+
+`state-keel check` 运行效果示例：
+
+```text
+Checking state-keel hub: /path/to/examples/multi-repo-ops
+------------------------------------------------------------
+[PASS] Found AGENTS.md
+[PASS] Found CLAUDE.md
+[PASS] Found GEMINI.md
+[PASS] Found STATE.md
+[PASS] Found DECISIONS.md
+[PASS] Found directory docs/
+[PASS] Found directory tasks/active/
+[PASS] CLAUDE.md is a valid thin wrapper (4 lines)
+[PASS] GEMINI.md is a valid thin wrapper (5 lines)
+[PASS] AGENTS.md within L1 cap (27/150 lines)
+[PASS] STATE.md within L1 cap (17/150 lines)
+[PASS] Secret hygiene scan clean (0 high-confidence secret patterns)
+[PASS] STATE.md relative links valid (2 link(s) checked)
+[PASS] tasks/active/ count healthy (1 active item(s))
+[PASS] Nested repo worktree hygiene clean (0 extra worktree(s))
+------------------------------------------------------------
+Summary: 0 failure(s), 0 warning(s)
 ```
 
 ### 2. Agent Skill 用法（兼容 Claude Code / Antigravity / Codex / OpenCode）
@@ -76,7 +102,12 @@ state-keel check ~/my-ops-hub
 一键软链安装内置的标准 Skill（`skills/state-keel/SKILL.md`）：
 
 ```bash
+# 安装到全部已支持客户端（claude / gemini / codex / opencode）
 state-keel install-skill --target all
+
+# 或仅安装到指定客户端 / 自定义 skills 目录
+state-keel install-skill --target opencode
+state-keel install-skill --dir ~/.agents/skills
 ```
 
 安装后在任意 AI 客户端中直接用自然语言触发：

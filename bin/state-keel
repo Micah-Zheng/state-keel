@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="0.1.0"
+VERSION="0.1.1"
 
 # Resolve script real path (supports symlinks on Linux & macOS)
 resolve_script_dir() {
@@ -24,7 +24,7 @@ state-keel v${VERSION} — Model-agnostic state keel for long-running, multi-rep
 Usage:
   state-keel init [options] <target-dir> [project-name]
   state-keel check [--strict] [target-dir]
-  state-keel install-skill [--target claude|gemini|codex|all] [--force]
+  state-keel install-skill [--target claude|gemini|codex|opencode|all] [--dir <skills-dir>] [--force]
   state-keel version
   state-keel --help
 
@@ -34,11 +34,12 @@ Commands:
     --git           Initialize a docs-only local Git repo (auto-ignores nested Git repos & secret files)
     --force         Backup existing files (.bak.TIMESTAMP) and overwrite
 
-  check           Run deterministic hygiene checks (structure, thin wrappers, <=150-line L1 caps, secret scan, active tasks, worktrees)
+  check           Run deterministic hygiene checks (structure, thin wrappers, <=150-line L1 caps, secret scan, STATE.md links, active tasks, worktrees)
     --strict        Exit non-zero on warnings as well as failures
 
   install-skill   Install the bundled Agent Skill (skills/state-keel) via symlink into local AI tool skill directories
-    --target NAME   claude | gemini | codex | all (default: all)
+    --target NAME   claude | gemini | codex | opencode | all (default: all)
+    --dir PATH      Install symlink into a custom skills directory (<PATH>/state-keel)
     --force         Replace existing symlink/directory
 
   version         Print version
@@ -66,6 +67,56 @@ render_template() {
       print line
     }
   ' "$src" > "$dst"
+}
+
+# Scan hub files for high-confidence plaintext secrets (outputs redacted "relpath:line" lines)
+scan_secrets() {
+  local target_dir="$1"
+  local scan_paths=()
+  local p
+  for p in AGENTS.md CLAUDE.md GEMINI.md STATE.md DECISIONS.md docs state tasks; do
+    [ -e "$target_dir/$p" ] && scan_paths+=("$target_dir/$p")
+  done
+
+  if [ "${#scan_paths[@]}" -eq 0 ]; then
+    return 0
+  fi
+
+  local secret_pattern='sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|BEGIN (OPENSSH |RSA |EC |DSA )?PRIVATE KEY|xox[baprs]-[A-Za-z0-9-]{20,}|postgres(ql)?://[^:[:space:]]+:[^@[:space:]]+@|redis://[^:[:space:]]*:[^@[:space:]]+@|mysql://[^:[:space:]]+:[^@[:space:]]+@|qyapi\.weixin\.qq\.com/cgi-bin/webhook/send\?key=|open\.feishu\.cn/open-apis/bot/v2/hook/|oapi\.dingtalk\.com/robot/send\?access_token='
+
+  { grep -rnIHE -- "$secret_pattern" "${scan_paths[@]}" 2>/dev/null || true; } | KEEL_PFX="${target_dir}/" awk -F: '{
+    pfx = ENVIRON["KEEL_PFX"]
+    path = $1
+    if (index(path, pfx) == 1) path = substr(path, length(pfx) + 1)
+    print path ":" $2
+  }'
+}
+
+# Extract relative markdown link targets from a file (outputs "line_num<TAB>path", skips code fences, inline code & URLs)
+extract_md_links() {
+  local md_file="$1"
+  awk '
+    /^[[:space:]]*```/ { in_fence = !in_fence; next }
+    in_fence { next }
+    {
+      s = $0
+      gsub(/`[^`]*`/, "", s)
+      while (match(s, /\]\([^)]+\)/)) {
+        raw = substr(s, RSTART + 2, RLENGTH - 3)
+        s = substr(s, RSTART + RLENGTH)
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", raw)
+        if (substr(raw, 1, 1) == "<" && substr(raw, length(raw), 1) == ">") {
+          raw = substr(raw, 2, length(raw) - 2)
+        }
+        sub(/[[:space:]].*$/, "", raw)
+        sub(/#.*$/, "", raw)
+        sub(/\?.*$/, "", raw)
+        if (raw == "") continue
+        if (raw ~ /^[A-Za-z][A-Za-z0-9+.-]*:/ || substr(raw, 1, 1) == "/") continue
+        print NR "\t" raw
+      }
+    }
+  ' "$md_file"
 }
 
 cmd_init() {
@@ -144,6 +195,18 @@ cmd_init() {
     if [ -d "$target_dir/.git" ]; then
       echo "[SKIP]   Git repository already exists in $target_dir"
     else
+      local pre_secrets pre_hits loc
+      pre_secrets="$(scan_secrets "$target_dir")"
+      if [ -n "$pre_secrets" ]; then
+        pre_hits="$(printf '%s\n' "$pre_secrets" | wc -l | tr -d " ")"
+        echo "[FAIL]   Refusing to initialize Git commit: $pre_hits potential plaintext secret(s) detected:" >&2
+        while IFS= read -r loc; do
+          echo "         - $loc (content redacted)" >&2
+        done <<< "$pre_secrets"
+        echo "         Remove plaintext secrets from existing files before committing to Git." >&2
+        exit 1
+      fi
+
       local gi="$target_dir/.gitignore"
       if [ ! -f "$gi" ]; then
         {
@@ -151,6 +214,7 @@ cmd_init() {
           echo "# Ignore nested Git repositories inside the hub"
           local sub
           for sub in "$target_dir"/*; do
+            [ -e "$sub" ] || continue
             if [ -d "$sub/.git" ] || [ -f "$sub/.git" ]; then
               echo "/$(basename "$sub")/"
             fi
@@ -169,7 +233,7 @@ cmd_init() {
       fi
       local dir
       for dir in docs state tasks/active tasks/archive; do
-        if [ -z "$(ls -A "$target_dir/$dir" 2>/dev/null)" ]; then
+        if [ -z "$(find "$target_dir/$dir" -mindepth 1 -maxdepth 1 2>/dev/null | head -n 1)" ]; then
           : > "$target_dir/$dir/.gitkeep"
         fi
       done
@@ -273,32 +337,41 @@ cmd_check() {
   done
 
   # 4. High-confidence plaintext secret scan
-  local scan_paths=()
-  local p
-  for p in AGENTS.md CLAUDE.md GEMINI.md STATE.md DECISIONS.md docs state tasks; do
-    [ -e "$target_dir/$p" ] && scan_paths+=("$target_dir/$p")
-  done
+  local secret_locs secret_hits loc
+  secret_locs="$(scan_secrets "$target_dir")"
+  if [ -n "$secret_locs" ]; then
+    secret_hits="$(printf '%s\n' "$secret_locs" | wc -l | tr -d " ")"
+    fail "Potential plaintext secret detected ($secret_hits match(es)) in hub files:"
+    while IFS= read -r loc; do
+      echo "       - $loc (content redacted)"
+    done <<< "$secret_locs"
+  else
+    pass "Secret hygiene scan clean (0 high-confidence secret patterns)"
+  fi
 
-  if [ "${#scan_paths[@]}" -gt 0 ]; then
-    local secret_pattern='sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|BEGIN (OPENSSH |RSA |EC |DSA )?PRIVATE KEY|xox[baprs]-[A-Za-z0-9-]{20,}'
-    local secret_locs secret_hits loc
-    secret_locs="$({ grep -rnHE "$secret_pattern" "${scan_paths[@]}" 2>/dev/null || true; } | awk -F: -v pfx="${target_dir}/" '{
-      path = $1
-      if (index(path, pfx) == 1) path = substr(path, length(pfx) + 1)
-      print path ":" $2
-    }')"
-    if [ -n "$secret_locs" ]; then
-      secret_hits="$(printf '%s\n' "$secret_locs" | wc -l | tr -d " ")"
-      fail "Potential plaintext secret detected ($secret_hits match(es)) in hub files:"
-      while IFS= read -r loc; do
-        echo "       - $loc (content redacted)"
-      done <<< "$secret_locs"
+  # 5. STATE.md relative link integrity (L1 -> L2 / tasks / docs)
+  if [ -f "$target_dir/STATE.md" ]; then
+    local link_entries link_total=0 broken_links=() link_line link_path bl
+    link_entries="$(extract_md_links "$target_dir/STATE.md")"
+    if [ -n "$link_entries" ]; then
+      while IFS=$'\t' read -r link_line link_path; do
+        link_total=$((link_total + 1))
+        if [ ! -e "$target_dir/$link_path" ]; then
+          broken_links+=("STATE.md:${link_line} -> ${link_path}")
+        fi
+      done <<< "$link_entries"
+    fi
+    if [ "${#broken_links[@]}" -gt 0 ]; then
+      warn "Broken relative link(s) in STATE.md (${#broken_links[@]} of ${link_total}):"
+      for bl in "${broken_links[@]}"; do
+        echo "       - $bl"
+      done
     else
-      pass "Secret hygiene scan clean (0 high-confidence secret patterns)"
+      pass "STATE.md relative links valid (${link_total} link(s) checked)"
     fi
   fi
 
-  # 5. Active task hygiene
+  # 6. Active task hygiene
   if [ -d "$target_dir/tasks/active" ]; then
     local active_cnt
     active_cnt="$(find "$target_dir/tasks/active" -maxdepth 1 -type f -name "*.md" 2>/dev/null | wc -l | tr -d " ")"
@@ -309,14 +382,14 @@ cmd_check() {
     fi
   fi
 
-  # 6. Nested sub-repo worktree hygiene
-  local sub wt_total=0 wt_warned=0
+  # 7. Nested sub-repo worktree hygiene
+  local sub wt_total=0 wt_warned=0 wt_cnt extra
   for sub in "$target_dir"/*; do
+    [ -e "$sub" ] || continue
     if [ -d "$sub/.git" ]; then
-      local wt_cnt
       wt_cnt="$({ git -C "$sub" worktree list --porcelain 2>/dev/null || true; } | grep -c "^worktree " || true)"
       if [ "$wt_cnt" -gt 1 ]; then
-        local extra=$((wt_cnt - 1))
+        extra=$((wt_cnt - 1))
         wt_total=$((wt_total + extra))
         if [ "$extra" -gt 5 ]; then
           warn "Sub-repo $(basename "$sub") has ${extra} extra git worktree(s) — consider pruning merged ones"
@@ -346,13 +419,22 @@ cmd_check() {
 
 cmd_install_skill() {
   local target="all"
+  local target_explicit=0
+  local custom_dir=""
   local force=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --target)
         shift
-        [ $# -gt 0 ] || { echo "Error: --target requires claude|gemini|codex|all" >&2; exit 1; }
+        [ $# -gt 0 ] || { echo "Error: --target requires claude|gemini|codex|opencode|all" >&2; exit 1; }
         target="$1"
+        target_explicit=1
+        shift
+        ;;
+      --dir)
+        shift
+        [ $# -gt 0 ] || { echo "Error: --dir requires a directory path" >&2; exit 1; }
+        custom_dir="$1"
         shift
         ;;
       --force) force=1; shift ;;
@@ -382,20 +464,29 @@ cmd_install_skill() {
     echo "[LINKED] $label -> $dst"
   }
 
-  case "$target" in
-    claude) install_one "Claude Code" "$HOME/.claude/skills/state-keel" ;;
-    gemini) install_one "Gemini / Antigravity" "$HOME/.gemini/config/skills/state-keel" ;;
-    codex)  install_one "Codex" "$HOME/.codex/skills/state-keel" ;;
-    all)
-      install_one "Claude Code" "$HOME/.claude/skills/state-keel"
-      install_one "Gemini / Antigravity" "$HOME/.gemini/config/skills/state-keel"
-      install_one "Codex" "$HOME/.codex/skills/state-keel"
-      ;;
-    *)
-      echo "Error: invalid target '$target' (expected claude|gemini|codex|all)" >&2
-      exit 1
-      ;;
-  esac
+  if [ -z "$custom_dir" ] || [ "$target_explicit" -eq 1 ]; then
+    case "$target" in
+      claude)   install_one "Claude Code" "$HOME/.claude/skills/state-keel" ;;
+      gemini)   install_one "Gemini / Antigravity" "$HOME/.gemini/config/skills/state-keel" ;;
+      codex)    install_one "Codex" "$HOME/.codex/skills/state-keel" ;;
+      opencode) install_one "OpenCode" "$HOME/.config/opencode/skills/state-keel" ;;
+      all)
+        install_one "Claude Code" "$HOME/.claude/skills/state-keel"
+        install_one "Gemini / Antigravity" "$HOME/.gemini/config/skills/state-keel"
+        install_one "Codex" "$HOME/.codex/skills/state-keel"
+        install_one "OpenCode" "$HOME/.config/opencode/skills/state-keel"
+        ;;
+      *)
+        echo "Error: invalid target '$target' (expected claude|gemini|codex|opencode|all)" >&2
+        exit 1
+        ;;
+    esac
+  fi
+
+  if [ -n "$custom_dir" ]; then
+    local custom_dst="${custom_dir%/}/state-keel"
+    install_one "Custom" "$custom_dst"
+  fi
 }
 
 main() {

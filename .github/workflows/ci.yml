@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Lint scripts with shellcheck
+        run: |
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            if [ "$(uname -s)" = "Darwin" ]; then
+              brew install shellcheck
+            else
+              sudo apt-get update && sudo apt-get install -y shellcheck
+            fi
+          fi
+          shellcheck bin/state-keel tests/test_cli.sh
+
+      - name: Syntax check
+        run: bash -n bin/state-keel tests/test_cli.sh
+
+      - name: Run CLI test suite
+        run: bash tests/test_cli.sh
+
+      - name: Strict-check bundled example hub
+        run: ./bin/state-keel check --strict examples/multi-repo-ops
