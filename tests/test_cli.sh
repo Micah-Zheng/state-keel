@@ -168,8 +168,10 @@ echo "=== 7. STATE.md Broken Link Detection & Strict Mode ==="
 hub_links="$TMP_DIR/hub-links"
 "$CLI" init --lang en "$hub_links" "Link Hub" >/dev/null
 printf '# Infra\n' > "$hub_links/state/infra.md"
+printf '# Spaced Doc\n' > "$hub_links/docs/my file.md"
 cat >> "$hub_links/STATE.md" <<'EOF'
-- Valid L2: [infra](state/infra.md#nodes)
+- Valid L2: [infra](state/infra.md#nodes "Infra notes")
+- Valid spaced path: [spaced](<docs/my file.md#sec> "Spaced doc")
 - External URL ignored: [GitHub](https://github.com/Micah-Zheng/state-keel)
 - Inline code ignored: `[ghost](state/not-a-real-link.md)`
 ```markdown
@@ -177,12 +179,14 @@ cat >> "$hub_links/STATE.md" <<'EOF'
 ```
 EOF
 link_ok_out="$("$CLI" check --strict "$hub_links")"
-assert_contains "$link_ok_out" "STATE.md relative links valid (1 link(s) checked)" "valid link + ignored URL/code/fence pass strict check"
+assert_contains "$link_ok_out" "STATE.md relative links valid (2 link(s) checked)" "valid links (incl. <path with spaces>) + ignored URL/code/fence pass strict check"
 
 echo '- Stale task: [old](tasks/active/archived-task.md)' >> "$hub_links/STATE.md"
+echo '- Missing spaced: [missing](<docs/no such file.md>)' >> "$hub_links/STATE.md"
 link_warn_out="$("$CLI" check "$hub_links")"
-assert_contains "$link_warn_out" "[WARN] Broken relative link(s) in STATE.md (1 of 2):" "broken STATE.md link triggers WARN"
+assert_contains "$link_warn_out" "[WARN] Broken relative link(s) in STATE.md (2 of 4):" "broken STATE.md links trigger WARN"
 assert_contains "$link_warn_out" "-> tasks/active/archived-task.md" "broken link output names missing target"
+assert_contains "$link_warn_out" "-> docs/no such file.md" "broken spaced link preserves full path"
 assert_exit 1 "strict check fails on broken STATE.md link" "$CLI" check --strict "$hub_links"
 
 # Exceed 150 lines in STATE.md -> warning only unless --strict
