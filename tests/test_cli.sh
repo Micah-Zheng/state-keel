@@ -28,7 +28,7 @@ assert_contains() {
   local needle="$2"
   local msg="$3"
   TESTS_RUN=$((TESTS_RUN + 1))
-  if printf '%s\n' "$haystack" | grep -Fq -- "$needle"; then
+  if grep -Fq -- "$needle" <<< "$haystack"; then
     echo "[PASS] $msg"
   else
     echo "[FAIL] $msg (missing substring: '$needle')" >&2
@@ -41,7 +41,7 @@ assert_not_contains() {
   local needle="$2"
   local msg="$3"
   TESTS_RUN=$((TESTS_RUN + 1))
-  if printf '%s\n' "$haystack" | grep -Fq -- "$needle"; then
+  if grep -Fq -- "$needle" <<< "$haystack"; then
     echo "[FAIL] $msg (unexpected substring present: '$needle')" >&2
     TESTS_FAILED=$((TESTS_FAILED + 1))
   else
